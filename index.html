@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>정산서 관리 시스템</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.8/dist/web/static/pretendard.css" />
+    <style>
+        body { font-family: "Pretendard Variable", sans-serif; background-color: #f3f4f6; margin: 0; padding-top: 110px; }
+        .sticky-nav { position: fixed; top: 0; left: 0; right: 0; z-index: 1000; background: white; border-bottom: 1px solid #e5e7eb; padding: 1.25rem 2rem; }
+        .input-underline { border-bottom: 1px solid #eee; outline: none; background: transparent; }
+        .comma-input { text-align: right; font-weight: bold; width: 100%; border: none; outline: none; background: transparent; }
+        .category-wrapper { border-radius: 1.25rem; padding: 1.25rem; margin-bottom: 1.5rem; }
+        .table-card { background-color: white; border-radius: 1rem; padding: 1rem; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.02); border: 1px solid rgba(0, 0, 0, 0.05); margin-top: 0.75rem; }
+        .summary-item { background-color: #f9fafb; padding: 5px 10px; border-radius: 6px; margin-bottom: 3px; display: flex; justify-content: space-between; align-items: center; }
+        
+        .del-row-btn { opacity: 0; transition: opacity 0.2s; color: #ff4d4d; font-weight: bold; cursor: pointer; padding: 0 5px; }
+        tr:hover .del-row-btn { opacity: 1; }
+
+        /* [수정] 로고 표시 스타일: 작고 깔끔하게 */
+        #logo-preview { max-height: 40px; max-width: 120px; object-fit: contain; display: none; margin-top: -5px; }
+        #logo-placeholder { border: 1px dashed #ddd; width: 60px; height: 30px; display: flex; align-items: center; justify-content: center; color: #ccc; font-size: 10px; border-radius: 4px; }
+
+        @media print {
+            .no-print { display: none !important; }
+            body { background: white !important; padding-top: 0 !important; }
+            .print-page { width: 100%; min-height: 296mm; padding: 15mm !important; page-break-before: always !important; display: block !important; border: none !important; box-shadow: none !important; }
+            section:first-of-type { page-break-before: avoid !important; }
+            #logo-placeholder { display: none !important; }
+        }
+    </style>
+</head>
+<body>
+
+    <nav class="sticky-nav no-print shadow-sm">
+        <div class="max-w-[1000px] mx-auto flex items-center justify-between">
+            <div class="flex flex-col">
+                <span class="font-black text-xl text-gray-900 tracking-tight">AI 정산 관리 시스템</span>
+                <span class="text-[11px] text-red-500 font-bold">인쇄 시 [설정 > 배경 그래픽] 체크 필수</span>
+            </div>
+            <div class="flex gap-3 items-center">
+                <input type="file" id="logo-input" class="hidden" accept="image/*" onchange="loadLogo(this)">
+                <button 
+onclick= class="bg-pink-50 text-pink-600 border border-pink-100 px-4 py-2 rounded-xl text-sm font-bold"></button>
+                <div class="h-6 w-[1px] bg-gray-200 mx-1"></div>
+                <button onclick="downloadTemplate()" class="bg-blue-50 text-blue-600 border border-blue-100 px-4 py-2 rounded-xl text-sm font-bold">📥 양식 다운로드</button>
+                <input type="file" id="xl-input" class="hidden" onchange="handleExcelUpload(this)">
+                <button onclick="document.getElementById('xl-input').click()" class="bg-white border-2 border-dashed border-gray-300 px-5 py-2 rounded-xl text-sm font-bold">📄 엑셀 업로드</button>
+                <button onclick="window.print()" class="bg-gray-900 text-white px-6 py-2 rounded-xl text-sm font-black shadow-lg">PDF 저장/출력</button>
+            </div>
+        </div>
+    </nav>
+
+    <div class="max-w-[850px] mx-auto mb-20">
+        <section class="print-page bg-white rounded-[2rem] shadow-xl p-10 border-t-[10px] border-[#FF0062] mb-10">
+            <div class="flex justify-between items-start mb-8">
+                <div id="logo-container" class="cursor-pointer" onclick="document.getElementById('logo-input').click()">
+                    <div id="logo-placeholder" class="no-print">로고</div>
+                    <img id="logo-preview" src="" alt="Company Logo">
+                </div>
+                
+                <div class="text-right text-[10px] text-gray-400">
+                    <p>소속 : <input type="text" placeholder="팀명" class="input-underline w-24 text-center"></p>
+                    <p>담당 : <input type="text" placeholder="성함" class="input-underline w-24 text-center"></p>
+                    <p>일자 : <input type="text" id="today-date" class="input-underline w-24 text-center"></p>
+                </div>
+            </div>
+            
+            <div class="text-center mb-8">
+                <h2 class="text-4xl font-black mb-2 tracking-tighter uppercase">정 산 서</h2>
+                <input type="text" id="event-name" placeholder="행사/프로젝트명을 입력하세요" class="w-full text-lg font-bold text-center border-b border-gray-100 pb-1 outline-none">
+            </div>
+
+            <div class="grid grid-cols-2 gap-4 mb-4">
+                <div class="bg-[#222] p-5 rounded-xl text-white">
+                    <p class="text-[11px] font-bold opacity-50">총 매출</p>
+                    <p id="total-rev-display" class="text-2xl font-black text-[#FF94B8]">0원</p>
+                </div>
+                <div class="bg-gray-50 p-5 rounded-xl border border-gray-100">
+                    <p class="text-[11px] font-bold text-gray-400">총 매입</p>
+                    <p id="total-exp-display" class="text-2xl font-black text-gray-800">0원</p>
+                </div>
+            </div>
+
+            <div class="bg-[#FF0062] p-6 rounded-xl text-center text-white shadow-lg mb-8">
+                <p class="text-xs font-bold opacity-80 mb-1">최종 순이익 (수익률)</p>
+                <p id="net-profit-display" class="text-3xl font-black">0원 (0.0%)</p>
+            </div>
+
+            <div class="grid grid-cols-2 gap-8">
+                <div><h4 class="text-[10px] font-black text-[#FF0062] mb-3">| 매출 요약</h4><div id="summary-rev-list" class="space-y-1"></div></div>
+                <div><h4 class="text-[10px] font-black text-gray-500 mb-3">| 매입 요약</h4><div id="summary-exp-list" class="space-y-1"></div></div>
+            </div>
+        </section>
+
+        <section class="print-page bg-white rounded-[2rem] shadow-xl p-10 border-t-[10px] border-[#222] mb-10">
+            <div class="flex justify-between items-end mb-6 border-b-2 border-[#222] pb-4">
+                <h2 class="text-2xl font-black text-gray-800">02. AI 종합 의견</h2>
+                <button onclick="generateAISummary()" class="no-print bg-indigo-600 text-white px-5 py-2 rounded-full text-xs font-black hover:bg-indigo-700 shadow-md">
+                    ✨ 전체 내용 AI 분석
+                </button>
+            </div>
+            <div class="category-wrapper bg-[#F4F4F5] !p-4">
+                <div class="table-card !mt-0">
+                    <textarea id="ai-summary-area" class="w-full bg-transparent p-2 text-sm leading-relaxed outline-none min-h-[250px] resize-none" placeholder="내역을 입력한 뒤 버튼을 클릭하면 전체 분석 리포트가 생성됩니다."></textarea>
+                </div>
+            </div>
+        </section>
+
+        <section id="revenue-section" class="print-page bg-white rounded-[2rem] shadow-xl p-10 border-t-[10px] border-[#FF0062] mb-10">
+            <div class="flex justify-between items-end mb-6 border-b-2 border-[#FF0062] pb-4">
+                <h2 class="text-2xl font-black text-[#ff0062]">03. 매출 상세</h2>
+                <button onclick="addNewCategory('revenue')" class="no-print bg-[#FF0062] text-white px-4 py-1.5 rounded-full text-[10px] font-black">+ 분류 추가</button>
+            </div>
+            <div id="revenue-detail-area" class="space-y-6"></div>
+        </section>
+
+        <section id="expense-section" class="print-page bg-white rounded-[2rem] shadow-xl p-10 border-t-[10px] border-[#222] mb-10">
+            <div class="flex justify-between items-end mb-6 border-b-2 border-[#222] pb-4">
+                <h2 class="text-2xl font-black text-gray-800">04. 매입 상세</h2>
+                <button onclick="addNewCategory('expense')" class="no-print bg-[#222] text-white px-4 py-1.5 rounded-full text-[10px] font-black">+ 분류 추가</button>
+            </div>
+            <div id="expense-detail-area" class="space-y-6"></div>
+        </section>
+    </div>
+
+    <script>
+        function loadLogo(input) {
+            if (input.files && input.files[0]) {
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    const preview = document.getElementById('logo-preview');
+                    const placeholder = document.getElementById('logo-placeholder');
+                    preview.src = e.target.result;
+                    preview.style.display = 'block';
+                    placeholder.style.display = 'none';
+                };
+                reader.readAsDataURL(input.files[0]);
+            }
+        }
+
+        // 기존 로직 유지
+        function format(v) { return v.toString().replace(/\D/g, "").replace(/\B(?=(\d{3})+(?!\d))/g, ","); }
+        function unformat(s) { return Number(s.toString().replace(/,/g, "")) || 0; }
+
+        window.onload = () => {
+            const today = new Date();
+            document.getElementById('today-date').value = `${today.getFullYear()}.${today.getMonth() + 1}.${today.getDate()}`;
+            addNewCategory('revenue', '기본 매출');
+            addNewCategory('expense', '기본 매입');
+        };
+
+        function addNewCategory(type, title = "") {
+            const area = document.getElementById(type === 'revenue' ? 'revenue-detail-area' : 'expense-detail-area');
+            const color = type === 'revenue' ? '#FF0062' : '#222';
+            const bgColor = type === 'revenue' ? '#FFF0F5' : '#F4F4F5';
+            const div = document.createElement('div');
+            div.className = `category-wrapper category-block`;
+            div.style.backgroundColor = bgColor;
+            div.innerHTML = `
+                <div class="flex justify-between items-center px-2 mb-2">
+                    <input type="text" value="${title}" oninput="calculateAll()" class="font-black text-lg bg-transparent b-title outline-none w-2/3" style="color:${color}">
+                    <button onclick="this.closest('.category-block').remove(); calculateAll();" class="no-print text-gray-400 hover:text-red-500 font-bold text-sm">✕ 분류삭제</button>
+                </div>
+                <div class="table-card">
+                    <table class="w-full text-xs">
+                        <thead>
+                            <tr class="text-gray-400 border-b border-gray-100 text-[10px] uppercase">
+                                <th class="text-left py-2">항목</th>
+                                <th class="text-right py-2 w-28">금액</th>
+                                <th class="text-left py-2 pl-6">비고</th>
+                                <th class="w-8 no-print"></th>
+                            </tr>
+                        </thead>
+                        <tbody class="row-container"></tbody>
+                    </table>
+                    <button onclick="addRow(this)" class="no-print w-full py-2 text-[10px] text-gray-400 mt-2 hover:bg-gray-50 rounded-lg border border-dashed border-gray-200">+ 내역 추가</button>
+                    <div class="text-right mt-4 pt-2 border-t border-gray-100 font-black text-lg" style="color:${color}">
+                        <span class="text-[10px] opacity-50 mr-2">소계</span>
+                        <span class="sub-total-val">0</span>원
+                    </div>
+                </div>`;
+            area.appendChild(div);
+            addRow(div.querySelector('.table-card button'));
+            return div;
+        }
+
+        function addRow(btn, name = "", val = 0, note = "") {
+            const tbody = btn.closest('.table-card').querySelector('tbody');
+            const tr = document.createElement('tr');
+            tr.className = "border-b border-gray-50 group";
+            tr.innerHTML = `
+                <td class="py-2"><input type="text" value="${name}" placeholder="항목 입력" class="w-full bg-transparent outline-none font-medium text-gray-600 item-name"></td>
+                <td class="py-2"><input type="text" class="comma-input text-[#222]" value="${format(val)}" oninput="this.value=format(this.value); calculateAll();"></td>
+                <td class="py-2 pl-6"><input type="text" value="${note}" placeholder="비고 입력" class="w-full text-gray-400 bg-transparent outline-none text-[10px] item-note"></td>
+                <td class="py-2 text-right no-print">
+                    <button onclick="this.closest('tr').remove(); calculateAll();" class="del-row-btn" title="삭제">✕</button>
+                </td>`;
+            tbody.appendChild(tr);
+            calculateAll();
+        }
+
+        function calculateAll() {
+            let totalRev = 0, totalExp = 0;
+            const updateSummary = (areaId, summaryId, color) => {
+                const summaryList = document.getElementById(summaryId);
+                summaryList.innerHTML = '';
+                let areaTotal = 0;
+                document.querySelectorAll(`${areaId} .category-block`).forEach(block => {
+                    let subTotal = 0;
+                    block.querySelectorAll('.comma-input').forEach(input => subTotal += unformat(input.value));
+                    block.querySelector('.sub-total-val').innerText = format(subTotal);
+                    areaTotal += subTotal;
+                    const title = block.querySelector('.b-title').value || '미지정';
+                    summaryList.innerHTML += `<div class="summary-item text-[10px] font-medium text-gray-600"><span>${title}</span><span class="font-bold" style="color:${color}">${format(subTotal)}원</span></div>`;
+                });
+                return areaTotal;
+            };
+
+            totalRev = updateSummary('#revenue-detail-area', 'summary-rev-list', '#FF0062');
+            totalExp = updateSummary('#expense-detail-area', 'summary-exp-list', '#222');
+
+            document.getElementById('total-rev-display').innerText = format(totalRev) + '원';
+            document.getElementById('total-exp-display').innerText = format(totalExp) + '원';
+            const net = totalRev - totalExp;
+            const rate = totalRev > 0 ? ((net/totalRev)*100).toFixed(1) : 0;
+            document.getElementById('net-profit-display').innerText = `${format(net)}원 (${rate}%)`;
+        }
+
+        function handleExcelUpload(i) {
+            const r = new FileReader();
+            r.onload = (e) => {
+                const wb = XLSX.read(new Uint8Array(e.target.result), {type: 'array'});
+                const data = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
+                document.getElementById('revenue-detail-area').innerHTML = '';
+                document.getElementById('expense-detail-area').innerHTML = '';
+                data.forEach(row => {
+                    const type = (row['구분'] === '수입' || row['구분'] === '매출') ? 'revenue' : 'expense';
+                    const area = document.getElementById(type + '-detail-area');
+                    let b = Array.from(area.querySelectorAll('.category-block')).find(x => x.querySelector('.b-title').value === row['분류']);
+                    if(!b) b = addNewCategory(type, row['분류']);
+                    addRow(b.querySelector('.table-card button'), row['항목'], row['금액'], row['비고']);
+                });
+                calculateAll();
+            };
+            r.readAsArrayBuffer(i.files[0]);
+        }
+
+        function downloadTemplate() {
+            const data = [["구분", "분류", "항목", "금액", "비고"], ["매출", "영업수익", "메인 상품", 5000000, ""], ["매입", "운영비", "사무실 임대", 1000000, ""]];
+            const ws = XLSX.utils.aoa_to_sheet(data); const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, "정산"); XLSX.writeFile(wb, "정산양식.xlsx");
+        }
+
+        function generateAISummary() {
+            calculateAll();
+            const revVal = unformat(document.getElementById('total-rev-display').innerText);
+            const expVal = unformat(document.getElementById('total-exp-display').innerText);
+            const netVal = revVal - expVal;
+            const rate = revVal > 0 ? ((netVal / revVal) * 100).toFixed(1) : 0;
+            const eventName = document.getElementById('event-name').value || "본 프로젝트";
+
+            if (revVal === 0 && expVal === 0) return alert("데이터를 먼저 입력해 주세요.");
+
+            const scanData = (id) => Array.from(document.querySelectorAll(`${id} .category-block`)).map(block => {
+                const cat = block.querySelector('.b-title').value;
+                const items = Array.from(block.querySelectorAll('tbody tr')).map(tr => ({
+                    name: tr.querySelector('.item-name').value,
+                    val: unformat(tr.querySelector('.comma-input').value),
+                    note: tr.querySelector('.item-note').value
+                })).filter(i => i.val > 0);
+                return { cat, items, total: items.reduce((s,i)=>s+i.val, 0) };
+            }).filter(c => c.total > 0);
+
+            const revFull = scanData('#revenue-detail-area');
+            const expFull = scanData('#expense-detail-area');
+
+            let r = `[${eventName} AI 성과 리포트]\n\n`;
+            r += `📊 전체 요약\n- 총 매출: ${format(revVal)}원 / 총 매입: ${format(expVal)}원\n- 최종 순익: ${format(netVal)}원 (수익률 ${rate}%)\n\n`;
+
+            r += `🔍 데이터 정밀 분석\n`;
+            if(revFull.length > 0) {
+                const topR = revFull.sort((a,b)=>b.total - a.total)[0];
+                r += `- 수입원 분석: '${topR.cat}' 부문의 기여도가 가장 높습니다. (${topR.items.map(i=>i.name).join(', ')})\n`;
+            }
+            if(expFull.length > 0) {
+                const topE = expFull.sort((a,b)=>b.total - a.total)[0];
+                const bigItem = topE.items.sort((a,b)=>b.val-a.val)[0];
+                r += `- 지출처 분석: '${topE.cat}' 내 '${bigItem.name}' 항목의 지출이 두드러집니다. `;
+                if(bigItem.note) r += `특히 비고란의 '${bigItem.note}' 정보를 참고하여 효율성을 점검하십시오.`;
+                r += `\n`;
+            }
+
+            r += `\n💡 전문가 제언\n`;
+            if(rate >= 20) r += `1. 우수한 수익 구조입니다. 현재의 비용 집행 패턴을 유지하며 확장을 고려하십시오.\n`;
+            else if(rate > 0) r += `1. 손익분기점은 넘었으나 관리비 혹은 변동비 절감 여지가 보입니다. 특히 지출 비중이 높은 '${expFull[0]?.cat || '항목'}'을 재검토하십시오.\n`;
+            else r += `1. 현재 적자 구조입니다. 불필요한 지출 항목을 즉시 제거하고 수익 모델의 다변화가 시급합니다.\n`;
+            
+            r += `2. ${expFull.length > 4 ? '지출 내역이 다각화되어 있으므로 통합 정산 관리를 추천합니다.' : '집중된 지출 구조를 가지고 있어 핵심 비용만 잘 통제해도 수익성이 크게 개선될 것입니다.'}`;
+
+            const area = document.getElementById('ai-summary-area');
+            area.value = ""; let i = 0;
+            const timer = setInterval(() => {
+                if (i < r.length) { area.value += r.charAt(i); i++; area.scrollTop = area.scrollHeight; }
+                else clearInterval(timer);
+            }, 10);
+        }
+    </script>
+</body>
+</html>
